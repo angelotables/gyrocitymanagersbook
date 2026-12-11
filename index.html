@@ -857,6 +857,80 @@ async function gcMakeInvoicePdf(c,n){
   return {blob:d.output('blob'),number:no,total:N.total,fileName:'Gyro-City-Invoice-'+no+'.pdf'};
 }
 
+// ===== Kitchen + delivery ticket (no prices) =====
+async function gcMakeTicketPdf(c){
+  const jsPDF=await gcLoadJsPdf();
+  const d=new jsPDF({unit:'pt',format:'letter'}); const W=612,L=40,R=W-40;
+  const navy=[14,42,71],blue=[30,155,224],grey=[91,100,117],faint=[107,118,131],line=[200,206,214],ink=[19,26,34],red=[178,58,42],green=[30,127,79];
+  const st=GC_INV_STORES[c.store]||null; const N=gcInvNums(c);
+  const fmtD=(s)=>{if(!s)return 'NO DATE';const [y,m,dd]=s.split('-').map(Number);return new Date(y,m-1,dd).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'});};
+  const fmtT=(t)=>{if(!t)return '';const [h,mi]=t.split(':').map(Number);return ((h%12)||12)+':'+String(mi).padStart(2,'0')+(h<12?' AM':' PM');};
+  const minus=(t,m)=>{if(!t)return '';const [h,mi]=t.split(':').map(Number);let x=h*60+mi-m;if(x<0)x+=1440;return String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0');};
+  const lbl=(t,x,y,col)=>{d.setFont('helvetica','bold');d.setFontSize(8);d.setTextColor(...(col||faint));d.setCharSpace(1.3);d.text(t,x,y);d.setCharSpace(0);};
+  // header bar
+  d.setFillColor(...navy);d.rect(0,0,W,78,'F');
+  d.setFont('helvetica','bold');d.setFontSize(22);d.setTextColor(255,255,255);d.setCharSpace(1.5);d.text('CATERING ORDER',L,36);d.setCharSpace(0);
+  d.setFontSize(10);d.setTextColor(159,192,220);d.text('KITCHEN + DELIVERY TICKET',L,54);
+  d.setFont('helvetica','bold');d.setFontSize(14);d.setTextColor(255,255,255);
+  d.text(String(c.name||'Catering'),R,34,{align:'right',maxWidth:300});
+  d.setFont('helvetica','normal');d.setFontSize(10);d.setTextColor(207,224,238);
+  d.text('Printed '+new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),R,54,{align:'right'});
+  // big time boxes
+  let y=96; const bw=(R-L-24)/3;
+  const box=(i,k,v,sub,hl)=>{const x=L+i*(bw+12);d.setFillColor(...(hl?navy:[238,244,250]));d.roundedRect(x,y,bw,78,8,8,'F');
+    lbl(k,x+12,y+18,hl?[159,192,220]:faint);d.setFont('helvetica','bold');d.setFontSize(v.length>12?16:22);d.setTextColor(...(hl?[255,255,255]:ink));d.text(v,x+12,y+46);
+    if(sub){d.setFont('helvetica','normal');d.setFontSize(9);d.setTextColor(...(hl?[207,224,238]:grey));d.text(sub,x+12,y+64);}};
+  const arrive=fmtT(c.arrive); const ready=fmtT(minus(c.arrive,30));
+  box(0,'DATE',c.date?new Date(c.date+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}):'—',fmtD(c.date).split(',')[0]);
+  box(1,'READY + OUT THE DOOR',ready||'—',ready?'30 min before arrival':'No arrival time set',true);
+  box(2,'MUST ARRIVE BY',arrive||'—',c.people?c.people+' guests':'');
+  y+=100;
+  // from -> to
+  const half=(R-L-16)/2;
+  d.setDrawColor(...line);d.setLineWidth(1);
+  d.roundedRect(L,y,half,96,8,8,'S');d.roundedRect(L+half+16,y,half,96,8,8,'S');
+  lbl('COMING FROM',L+12,y+18);
+  d.setFont('helvetica','bold');d.setFontSize(15);d.setTextColor(...ink);d.text(st?('Gyro City '+(c.store==='astoria'?'Astoria':'MacDougal')):'Gyro City (store not set)',L+12,y+40);
+  d.setFont('helvetica','normal');d.setFontSize(10.5);d.setTextColor(...grey);
+  if(st){d.text(st.addr1,L+12,y+57);d.text(st.addr2,L+12,y+71);if(st.phone)d.text(st.phone,L+12,y+85);}
+  const X2=L+half+28; lbl('DELIVER TO',X2,y+18,blue);
+  d.setFont('helvetica','bold');d.setFontSize(13.5);d.setTextColor(...ink);
+  const addr=d.splitTextToSize(c.address||'No address on the booking',half-24).slice(0,2); addr.forEach((t,i)=>d.text(t,X2,y+40+i*16));
+  const ct=gcInvContact(c);
+  d.setFont('helvetica','normal');d.setFontSize(10.5);d.setTextColor(...grey);
+  const ctl=[ct[0]&&!/[@\d]/.test(ct[0])?'On site: '+ct[0]:'',...ct.filter(x=>/\d{3}.*\d{4}/.test(x))].filter(Boolean).slice(0,2);
+  ctl.forEach((t,i)=>d.text(t,X2,y+40+addr.length*16+4+i*13));
+  y+=128;
+  // order list
+  d.setFont('helvetica','bold');d.setFontSize(13);d.setTextColor(...navy);d.text('THE ORDER',L,y);
+  if(c.people){d.setFontSize(11);d.setTextColor(...grey);d.text('for '+c.people+' guests',L+92,y);}
+  y+=8;d.setDrawColor(...navy);d.setLineWidth(1.5);d.line(L,y,R,y);y+=22;
+  let items=String(c.food||'').split(/\n+/).map(s=>s.trim()).filter(Boolean);
+  if(items.length<=1&&items[0]) items=items[0].split(/\s*(?:,|·|;|\s\+\s)\s*/).map(s=>s.trim()).filter(Boolean);
+  items=items.map(s=>s.replace(/^[-•*\d.)\s]+/,'')).filter(Boolean);
+  const extras=[]; if(c.utensils)extras.push('Plates, napkins + utensils'+(c.people?' for '+c.people:'')); if(c.sterno)extras.push('Hot set-up: racks + sterno');
+  const check=(t,bold)=>{d.setDrawColor(...ink);d.setLineWidth(1.2);d.rect(L,y-11,13,13);d.setFont('helvetica',bold?'bold':'normal');d.setFontSize(12.5);d.setTextColor(...ink);
+    const ls=d.splitTextToSize(t,R-L-30);ls.forEach((s,i)=>d.text(s,L+24,y+i*15));y+=ls.length*15+10;};
+  if(!items.length){d.setFont('helvetica','italic');d.setFontSize(11);d.setTextColor(...red);d.text('No food listed on the booking — check with the manager.',L,y);y+=24;}
+  items.slice(0,18).forEach(t=>check(t,true));
+  if(extras.length){y+=4;lbl('ALSO PACK',L,y);y+=18;extras.forEach(t=>check(t,false));}
+  // notes
+  const notes=String(c.notes||'').split('\n').filter(s=>!/^\s*Contact:/i.test(s)).join('\n').trim();
+  if(notes){y+=6;lbl('NOTES / ALLERGIES',L,y,red);y+=16;d.setFont('helvetica','normal');d.setFontSize(11);d.setTextColor(...ink);
+    d.splitTextToSize(notes,R-L).slice(0,6).forEach(t=>{d.text(t,L,y);y+=14;});}
+  // payment for driver + signatures at bottom
+  let by=Math.max(y+12,640);
+  const paidFull=N.total>0&&N.bal<=0.005;
+  d.setFillColor(...(paidFull?[232,244,236]:[251,233,228]));d.roundedRect(L,by,R-L,40,8,8,'F');
+  d.setFont('helvetica','bold');d.setFontSize(13);d.setTextColor(...(paidFull?green:red));
+  d.text(N.total<=0?'PAYMENT: CHECK WITH MANAGER':paidFull?'PAID IN FULL — NOTHING TO COLLECT':'COLLECT ON DELIVERY: $'+N.bal.toFixed(2),L+14,by+25);
+  by+=62;
+  [['PACKED BY',L],['CHECKED BY',L+180],['DELIVERED BY',L+360]].forEach(([k,x])=>{d.setDrawColor(...line);d.setLineWidth(1);d.line(x,by,x+160,by);lbl(k,x,by+13);});
+  d.setFont('helvetica','normal');d.setFontSize(8.5);d.setTextColor(...faint);
+  d.text('Gyro City catering · '+GC_INV_EMAIL,W/2,770,{align:'center'});
+  return {blob:d.output('blob'),fileName:'Gyro-City-Order-'+(c.date||'')+'-'+String(c.name||'catering').replace(/[^A-Za-z0-9]+/g,'-').slice(0,30)+'.pdf'};
+}
+
 let _pdfjsP=null, _xlsxP=null;
 function loadXlsx(){
   if(window.XLSX) return Promise.resolve(window.XLSX);
@@ -995,6 +1069,7 @@ function App(){
   const [catOpen,setCatOpen]=useState(null);    // expanded card id
   const [catArm,setCatArm]=useState(null);      // delete-confirm id
   const [invMaking,setInvMaking]=useState(null); // booking id whose invoice is being made
+  const [tkMaking,setTkMaking]=useState(null);   // booking id whose kitchen ticket is being made
   // catering CRM — company-wide, manager-only (pipeline / margins / loyalty)
   const [pipe,setPipe]=useState(null);          // sales leads
   const [pipeLoaded,setPipeLoaded]=useState(false);
@@ -3116,6 +3191,18 @@ Prior write-ups on file at time of this notice: ${w.priorCount}`;
     }catch(e){ try{w&&w.close();}catch(_){} setErr('Couldn’t make the invoice — '+(e.message||e)); }
     setInvMaking(null);
   }
+  // ---- kitchen + delivery ticket (no prices) ----
+  async function makeCatTicket(c){
+    if(tkMaking)return; setTkMaking(c.id); setErr('');
+    const w=window.open('','_blank');
+    try{
+      const r=await gcMakeTicketPdf(c);
+      const url=URL.createObjectURL(r.blob);
+      if(w)w.location.href=url; else window.open(url,'_blank');
+      flash('Order ticket ready ✓');
+    }catch(e){ try{w&&w.close();}catch(_){} setErr('Couldn’t make the order ticket — '+(e.message||e)); }
+    setTkMaking(null);
+  }
   const catCard=(c)=>{
     const open=catOpen===c.id;
     const invs=invoicesFor(c.id);
@@ -3197,7 +3284,10 @@ Prior write-ups on file at time of this notice: ${w.priorCount}`;
               :html`<button class="btn blue mt8" style="width:100%" onClick=${()=>{setCatPay({id:c.id,amount:bal>0?String(bal):'',method:'Cash',note:''});setCatArm(null);}}>+ Record payment</button>`}
 
             ${c.by&&html`<div class="field"><div class="fl">ADDED BY</div><div class="fv">${c.by}${c.at?' · '+c.at:''}</div></div>`}
-            <button class="btn mt12" style="width:100%" disabled=${!!invMaking} onClick=${()=>makeCatInvoice(c)}>${invMaking===c.id?'Making invoice…':(invs.some(v=>v.generated)?'📄 Make new invoice':'📄 Make invoice')}</button>
+            <div class="row mt12">
+              <button class="btn" disabled=${!!invMaking} onClick=${()=>makeCatInvoice(c)}>${invMaking===c.id?'Making invoice…':(invs.some(v=>v.generated)?'📄 New invoice':'📄 Make invoice')}</button>
+              <button class="btn" style="background:var(--navy)" disabled=${!!tkMaking} onClick=${()=>makeCatTicket(c)}>${tkMaking===c.id?'Making ticket…':'🧾 Kitchen order'}</button>
+            </div>
             <div class="row mt12">
               <button class="btn blue" onClick=${()=>{setCatForm({...c});setCatOpen(null);setCatPay(null);window.scrollTo({top:0,behavior:'smooth'});}}>Edit</button>
               ${catArm===c.id
