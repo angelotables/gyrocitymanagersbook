@@ -907,7 +907,7 @@ async function gcMakeTicketPdf(c){
   y+=8;d.setDrawColor(...navy);d.setLineWidth(1.5);d.line(L,y,R,y);y+=22;
   let items=String(c.food||'').split(/\n+/).map(s=>s.trim()).filter(Boolean);
   if(items.length<=1&&items[0]) items=items[0].split(/\s*(?:,|·|;|\s\+\s)\s*/).map(s=>s.trim()).filter(Boolean);
-  items=items.map(s=>s.replace(/^[-•*\d.)\s]+/,'')).filter(Boolean);
+  items=items.map(s=>s.replace(/^(?:[-•*]+\s*|\d+[.)]\s+)/,'').trim()).filter(Boolean);
   const extras=[]; if(c.utensils)extras.push('Plates, napkins + utensils'+(c.people?' for '+c.people:'')); if(c.sterno)extras.push('Hot set-up: racks + sterno');
   const check=(t,bold)=>{d.setDrawColor(...ink);d.setLineWidth(1.2);d.rect(L,y-11,13,13);d.setFont('helvetica',bold?'bold':'normal');d.setFontSize(12.5);d.setTextColor(...ink);
     const ls=d.splitTextToSize(t,R-L-30);ls.forEach((s,i)=>d.text(s,L+24,y+i*15));y+=ls.length*15+10;};
