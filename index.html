@@ -983,7 +983,7 @@ const byInitials=(n)=>String(n||'').trim().split(/\s+/).map(w=>w[0]||'').join(''
 
 // ===== Review Race — shared scoring. Keep this block IDENTICAL in Staff Book and Managers Book. =====
 // One doc: gyrocity/reviewcontest = { settings, round, reviews:[...], history:[...] }
-// A review counts if it's a real guest review that names the staff member — any star rating.
+// A review counts if it's a real guest review that names the staff member — 5-star reviews only.
 const RR_DOC='reviewcontest';
 const RR_DEF={days:30,prizes:[300,100,50],floorMin:5,floorPerk:'Free staff meal',drawAmt:25,streakBonus:0,start:''};
 const RR_PLATFORMS=[{id:'google',label:'Google'},{id:'yelp',label:'Yelp'},{id:'tripadvisor',label:'TripAdvisor'},{id:'other',label:'Other'}];
@@ -1178,7 +1178,7 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
       ${!viewOnly&&html`
         <div class="card">
           <b style="font-size:16px">Add a review</b>
-          <div class="muted" style="margin:3px 0 12px">One entry per real guest review that names the person. Any star rating counts.</div>
+          <div class="muted" style="margin:3px 0 12px">Only 5-star guest reviews that name the person count. Add one entry per review.</div>
           <div class="lbl">Who does it mention?</div>
           <select value=${f.who} onChange=${e=>setF({...f,who:e.target.value})} style="width:100%">
             <option value="">Pick a name…</option>
