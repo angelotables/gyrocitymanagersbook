@@ -1182,7 +1182,7 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
           <div class="lbl mt12">Review date</div>
           <input type="date" value=${f.date} onInput=${e=>setF({...f,date:e.target.value})} />
           <div class="lbl mt12">Quote (optional — shows as a shout-out)</div>
-          <input placeholder="“Kaiya was so friendly and fast!”" value=${f.note} onInput=${e=>setF({...f,note:e.target.value})} />
+          <input placeholder="Paste a line from the review" value=${f.note} onInput=${e=>setF({...f,note:e.target.value})} />
           <button class="btn wide mt12" disabled=${busy} onClick=${addReview}>${armed==='dupe'?'Add anyway':'Add review'}</button>
         </div>`}
 
