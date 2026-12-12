@@ -985,9 +985,9 @@ const byInitials=(n)=>String(n||'').trim().split(/\s+/).map(w=>w[0]||'').join(''
 // One doc: gyrocity/reviewcontest = { settings, round, reviews:[...], history:[...] }
 // A review counts if it's a real guest review that names the staff member — 5-star reviews only.
 const RR_DOC='reviewcontest';
-const RR_DEF={days:30,prizes:[300,100,50],floorMin:5,floorPerk:'Free staff meal',drawAmt:25,streakBonus:0,start:''};
+const RR_DEF={days:30,prizes:[300,100,50],floorMin:0,floorPerk:'',drawAmt:0,streakBonus:0,start:''};
 const RR_PLATFORMS=[{id:'google',label:'Google'},{id:'yelp',label:'Yelp'},{id:'tripadvisor',label:'TripAdvisor'},{id:'other',label:'Other'}];
-const RR_MILES=[{n:1,t:'On the board'},{n:5,t:'Meal earned'},{n:10,t:'Fan favorite'},{n:20,t:'Legend'}];
+const RR_MILES=[{n:1,t:'On the board'},{n:5,t:'Rising star'},{n:10,t:'Fan favorite'},{n:20,t:'Legend'}];
 const rrISO=(d)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const rrParse=(s)=>{const[y,m,d]=String(s).split('-').map(Number);return new Date(y,(m||1)-1,d||1);};
 const rrAdd=(s,n)=>{const d=rrParse(s);d.setDate(d.getDate()+n);return rrISO(d);};
@@ -1021,9 +1021,8 @@ function rrPayout(c,list){
   const top=(list||rrStandings(c)).slice(0,3).filter(p=>p.count>0).map((p,i)=>({key:p.key,empId:p.empId,name:p.name,store:p.store,count:p.count,place:i+1,
     prize:s.prizes[i]||0,streak:0}));  // streak bonus is off for now
   const topKeys=top.map(t=>t.key);
-  const floor=(list||rrStandings(c)).filter(p=>p.count>=(Number(s.floorMin)||5)).map(p=>({key:p.key,empId:p.empId,name:p.name,count:p.count}));
-  const drawPool=floor.filter(p=>!topKeys.includes(p.key));
-  const cash=top.reduce((a,t)=>a+t.prize+t.streak,0)+(drawPool.length?(Number(s.drawAmt)||0):0);
+  const floor=[],drawPool=[];  // top 3 only — no minimum perk or draw
+  const cash=top.reduce((a,t)=>a+t.prize+t.streak,0);
   return {top,floor,drawPool,cash};
 }
 // Reviews in the last 7 days (this round) — the weekly shout-out.
@@ -1074,8 +1073,7 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
   // ---------- setup / settings form ----------
   const d=draft||{days:started?s.days:30,start:s.start||rrToday(),p1:s.prizes[0],p2:s.prizes[1],p3:s.prizes[2],floorMin:s.floorMin,floorPerk:s.floorPerk,drawAmt:s.drawAmt,streakBonus:s.streakBonus};
   const upd=(k,v)=>setDraft({...d,[k]:v});
-  const settingsFrom=(x)=>({days:Number(x.days)||15,start:x.start,prizes:[+x.p1||0,+x.p2||0,+x.p3||0],floorMin:Math.max(1,+x.floorMin||5),
-    floorPerk:String(x.floorPerk||'').trim()||'Free staff meal',drawAmt:+x.drawAmt||0,streakBonus:0});
+  const settingsFrom=(x)=>({days:Number(x.days)||15,start:x.start,prizes:[+x.p1||0,+x.p2||0,+x.p3||0],floorMin:0,floorPerk:'',drawAmt:0,streakBonus:0});
   const settingsForm=(isNew)=>html`
     <div class="lbl">Round length</div>
     <div class="subtabs" style="margin-bottom:12px">${[15,30].map(n=>html`<button class=${Number(d.days)===n?'on':''} onClick=${()=>upd('days',n)}>${n} days</button>`)}</div>
@@ -1088,12 +1086,7 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
       <input inputmode="numeric" value=${d.p2} onInput=${e=>upd('p2',e.target.value)} />
       <input inputmode="numeric" value=${d.p3} onInput=${e=>upd('p3',e.target.value)} />
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px" class="mt12">
-      <div><div class="lbl">Everyone who hits</div><input inputmode="numeric" value=${d.floorMin} onInput=${e=>upd('floorMin',e.target.value)} /></div>
-      <div><div class="lbl">Gets</div><input value=${d.floorPerk} onInput=${e=>upd('floorPerk',e.target.value)} /></div>
-      <div><div class="lbl">Draw ($)</div><input inputmode="numeric" value=${d.drawAmt} onInput=${e=>upd('drawAmt',e.target.value)} /></div>
-    </div>
-    <div class="muted" style="font-size:12.5px;margin-top:6px">Draw = one random winner among people who hit the minimum but missed the top 3.</div>`;
+`;
 
   if(!started){
     return html`
@@ -1155,8 +1148,6 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
   const summary=()=>{
     const L=[`Review Race — Round ${c.round||1} (${rrFmt(start)}–${rrFmt(last)})`,''];
     pay.top.forEach(t=>L.push(`${['1st','2nd','3rd'][t.place-1]}: ${t.name} — ${t.count} reviews — ${rrMoney(t.prize+t.streak)}${t.streak?` (incl. ${rrMoney(t.streak)} streak)`:''}`));
-    if(drawWin)L.push(`${rrMoney(s.drawAmt)} draw: ${drawWin.name}`);
-    if(pay.floor.length)L.push(`${s.floorPerk} (${s.floorMin}+): ${pay.floor.map(p=>p.name).join(', ')}`);
     L.push('',`Total cash: ${rrMoney(pay.cash)}`);
     return L.join('\n');
   };
@@ -1200,7 +1191,7 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
         ${list.length?list.map(p=>html`
           <div class="vrow" style="padding:8px 0;border-top:1px solid var(--line)" key=${p.key}>
             <span>${p.rank}. ${p.name} <span class="muted" style="font-size:12px">${storeLbl[p.store]||''}</span></span>
-            <b>${p.count}${p.count>=s.floorMin?html` <span title="hit the minimum" style="color:var(--green)">✓</span>`:''}</b>
+            <b>${p.count}</b>
           </div>`):html`<div class="muted mt8">No reviews in this round yet.</div>`}
       </div>
 
@@ -1210,12 +1201,6 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
         ${pay.top.length?html`
           <div class="mt12">
             ${pay.top.map(t=>html`<div class="vrow" style="padding:6px 0" key=${t.key}><span>${['1st','2nd','3rd'][t.place-1]} · ${t.name} (${t.count})</span><b>${rrMoney(t.prize+t.streak)}${t.streak?html` <span class="muted" style="font-size:11.5px">incl. streak</span>`:''}</b></div>`)}
-            <div class="muted mt8" style="font-size:13px">${s.floorPerk} (${s.floorMin}+): ${pay.floor.length?pay.floor.map(p=>p.name).join(', '):'nobody yet'}</div>
-            ${pay.drawPool.length?html`
-              <div class="mt12">
-                ${drawWin?html`<div class="vrow"><span>${rrMoney(s.drawAmt)} draw winner: <b>${drawWin.name}</b></span><button class="ghost" onClick=${pickDraw}>Redraw</button></div>`
-                  :html`<button class="btn olive wide" onClick=${pickDraw}>Pick the ${rrMoney(s.drawAmt)} draw winner (${pay.drawPool.length} in the draw)</button>`}
-              </div>`:html`<div class="muted" style="font-size:13px;margin-top:4px">No draw this round — nobody outside the top 3 hit ${s.floorMin}.</div>`}
           </div>
           <pre style="white-space:pre-wrap;font-size:12.5px;background:rgba(14,26,43,.04);border-radius:12px;padding:10px;margin:12px 0 0">${summary()}</pre>
           <div style="display:flex;gap:8px" class="mt12">
