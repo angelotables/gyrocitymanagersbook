@@ -985,7 +985,7 @@ const byInitials=(n)=>String(n||'').trim().split(/\s+/).map(w=>w[0]||'').join(''
 // One doc: gyrocity/reviewcontest = { settings, round, reviews:[...], history:[...] }
 // A review counts if it's a real guest review that names the staff member — any star rating.
 const RR_DOC='reviewcontest';
-const RR_DEF={days:15,prizes:[150,75,40],floorMin:5,floorPerk:'Free staff meal',drawAmt:25,streakBonus:25,start:''};
+const RR_DEF={days:30,prizes:[300,100,50],floorMin:5,floorPerk:'Free staff meal',drawAmt:25,streakBonus:0,start:''};
 const RR_PLATFORMS=[{id:'google',label:'Google'},{id:'yelp',label:'Yelp'},{id:'tripadvisor',label:'TripAdvisor'},{id:'other',label:'Other'}];
 const RR_MILES=[{n:1,t:'On the board'},{n:5,t:'Meal earned'},{n:10,t:'Fan favorite'},{n:20,t:'Legend'}];
 const rrISO=(d)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -1017,9 +1017,9 @@ const rrLastRound=(c)=>{const h=(c&&c.history)||[];return h.length?h[h.length-1]
 const rrPrevTopKeys=(c)=>{const l=rrLastRound(c);return l?(l.top||[]).map(t=>t.key||t.empId):[];};
 // What the round pays out if it ended right now.
 function rrPayout(c,list){
-  const s=rrSettings(c);const prev=rrPrevTopKeys(c);
+  const s=rrSettings(c);
   const top=(list||rrStandings(c)).slice(0,3).filter(p=>p.count>0).map((p,i)=>({key:p.key,empId:p.empId,name:p.name,store:p.store,count:p.count,place:i+1,
-    prize:s.prizes[i]||0,streak:prev.includes(p.key)?(Number(s.streakBonus)||0):0}));
+    prize:s.prizes[i]||0,streak:0}));  // streak bonus is off for now
   const topKeys=top.map(t=>t.key);
   const floor=(list||rrStandings(c)).filter(p=>p.count>=(Number(s.floorMin)||5)).map(p=>({key:p.key,empId:p.empId,name:p.name,count:p.count}));
   const drawPool=floor.filter(p=>!topKeys.includes(p.key));
@@ -1072,10 +1072,10 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
   const storeLbl={astoria:'Astoria',macdougal:'MacDougal'};
 
   // ---------- setup / settings form ----------
-  const d=draft||{days:s.days,start:s.start||rrToday(),p1:s.prizes[0],p2:s.prizes[1],p3:s.prizes[2],floorMin:s.floorMin,floorPerk:s.floorPerk,drawAmt:s.drawAmt,streakBonus:s.streakBonus};
+  const d=draft||{days:started?s.days:30,start:s.start||rrToday(),p1:s.prizes[0],p2:s.prizes[1],p3:s.prizes[2],floorMin:s.floorMin,floorPerk:s.floorPerk,drawAmt:s.drawAmt,streakBonus:s.streakBonus};
   const upd=(k,v)=>setDraft({...d,[k]:v});
   const settingsFrom=(x)=>({days:Number(x.days)||15,start:x.start,prizes:[+x.p1||0,+x.p2||0,+x.p3||0],floorMin:Math.max(1,+x.floorMin||5),
-    floorPerk:String(x.floorPerk||'').trim()||'Free staff meal',drawAmt:+x.drawAmt||0,streakBonus:+x.streakBonus||0});
+    floorPerk:String(x.floorPerk||'').trim()||'Free staff meal',drawAmt:+x.drawAmt||0,streakBonus:0});
   const settingsForm=(isNew)=>html`
     <div class="lbl">Round length</div>
     <div class="subtabs" style="margin-bottom:12px">${[15,30].map(n=>html`<button class=${Number(d.days)===n?'on':''} onClick=${()=>upd('days',n)}>${n} days</button>`)}</div>
@@ -1092,9 +1092,8 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
       <div><div class="lbl">Everyone who hits</div><input inputmode="numeric" value=${d.floorMin} onInput=${e=>upd('floorMin',e.target.value)} /></div>
       <div><div class="lbl">Gets</div><input value=${d.floorPerk} onInput=${e=>upd('floorPerk',e.target.value)} /></div>
       <div><div class="lbl">Draw ($)</div><input inputmode="numeric" value=${d.drawAmt} onInput=${e=>upd('drawAmt',e.target.value)} /></div>
-      <div><div class="lbl">Streak bonus ($)</div><input inputmode="numeric" value=${d.streakBonus} onInput=${e=>upd('streakBonus',e.target.value)} /></div>
     </div>
-    <div class="muted" style="font-size:12.5px;margin-top:6px">Draw = one random winner among people who hit the minimum but missed the top 3. Streak = top 3 two rounds in a row.</div>`;
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Draw = one random winner among people who hit the minimum but missed the top 3.</div>`;
 
   if(!started){
     return html`
