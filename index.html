@@ -1167,7 +1167,7 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
       <div class="card" style="background:var(--hy-navy);color:#F4F7FB;border:none">
         <div class="vrow"><b style="font-size:17px">Review Race · Round ${c.round||1}</b><span style="font-size:13px;opacity:.75">${rrFmt(start)} – ${rrFmt(last)}</span></div>
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;text-align:center">
-          <div><div style="font-size:26px;font-weight:700">${left>0?left:0}</div><div style="font-size:11.5px;opacity:.7">${left>0?'days left':'round over'}</div></div>
+          <div><div style="font-size:26px;font-weight:700">${today<start?rrFmt(start):left>0?left:0}</div><div style="font-size:11.5px;opacity:.7">${today<start?'starts':left>0?'days left':'round over'}</div></div>
           <div><div style="font-size:26px;font-weight:700">${roundRevs.length}</div><div style="font-size:11.5px;opacity:.7">reviews</div></div>
           <div><div style="font-size:26px;font-weight:700">${rrMoney(pay.cash)}</div><div style="font-size:11.5px;opacity:.7">payout if it ended now</div></div>
         </div>
@@ -1240,6 +1240,10 @@ function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
         ${setOpen&&html`<div class="mt12">
           ${settingsForm(false)}
           ${!viewOnly&&html`<button class="btn wide mt12" disabled=${busy} onClick=${()=>{save({...c,settings:{...s,...settingsFrom(d)}},'Settings saved ✓');setSetOpen(false);setDraft(null);}}>Save settings</button>`}
+          ${!viewOnly&&html`
+            <div class="muted mt12" style="font-size:12.5px">Reset wipes every round, review and past winner, and takes you back to the start screen.</div>
+            <button class=${'btn wide mt8'+(armed==='reset'?' tomato':' olive')} disabled=${busy}
+              onClick=${()=>{if(!arm('reset'))return;setArmed('');save({resetAt:Date.now()},'Contest reset — start round 1 when ready');setSetOpen(false);setDraft(null);setDrawWin(null);}}>${armed==='reset'?'Tap again to wipe everything':'Reset contest'}</button>`}
         </div>`}
       </div>
 
