@@ -981,6 +981,280 @@ const byWeekKeys=()=>{const d=new Date();const mon=new Date(d);mon.setDate(d.get
   return [0,1,2,3,4,5,6].map(i=>{const x=new Date(mon);x.setDate(mon.getDate()+i);return byDateKey(x);});};
 const byInitials=(n)=>String(n||'').trim().split(/\s+/).map(w=>w[0]||'').join('').toUpperCase().slice(0,3)||'—';
 
+// ===== Review Race — shared scoring. Keep this block IDENTICAL in Staff Book and Managers Book. =====
+// One doc: gyrocity/reviewcontest = { settings, round, reviews:[...], history:[...] }
+// A review counts if it's a real guest review that names the staff member — any star rating.
+const RR_DOC='reviewcontest';
+const RR_DEF={days:15,prizes:[150,75,40],floorMin:5,floorPerk:'Free staff meal',drawAmt:25,streakBonus:25,start:''};
+const RR_PLATFORMS=[{id:'google',label:'Google'},{id:'yelp',label:'Yelp'},{id:'tripadvisor',label:'TripAdvisor'},{id:'other',label:'Other'}];
+const RR_MILES=[{n:1,t:'On the board'},{n:5,t:'Meal earned'},{n:10,t:'Fan favorite'},{n:20,t:'Legend'}];
+const rrISO=(d)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const rrParse=(s)=>{const[y,m,d]=String(s).split('-').map(Number);return new Date(y,(m||1)-1,d||1);};
+const rrAdd=(s,n)=>{const d=rrParse(s);d.setDate(d.getDate()+n);return rrISO(d);};
+const rrFmt=(s)=>s?rrParse(s).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
+const rrToday=()=>rrISO(new Date());
+const rrMoney=(n)=>'$'+(Math.round(Number(n)||0)).toLocaleString();
+const rrPlat=(id)=>(RR_PLATFORMS.find(p=>p.id===id)||{label:id||'Other'}).label;
+function rrSettings(c){const s={...RR_DEF,...((c&&c.settings)||{})};s.prizes=[0,1,2].map(i=>Number((s.prizes||[])[i])||0);return s;}
+// Round runs start … start+days-1 (inclusive). `end` is the first day of the NEXT round.
+function rrWindow(c){const s=rrSettings(c);const start=s.start||rrToday();const end=rrAdd(start,Number(s.days)||15);return {start,end,last:rrAdd(end,-1)};}
+const rrDaysLeft=(c,today)=>Math.round((rrParse(rrWindow(c).end)-rrParse(today||rrToday()))/864e5);
+function rrRoundReviews(c){const {start,end}=rrWindow(c);return ((c&&c.reviews)||[]).filter(r=>r&&r.date>=start&&r.date<end);}
+// Standings: most reviews wins; a tie goes to whoever reached that number first.
+function rrStandings(c){
+  const by={};
+  for(const r of rrRoundReviews(c)){
+    const k=r.empId||('n:'+r.name);
+    const p=by[k]||(by[k]={key:k,empId:r.empId||null,name:r.name,store:r.store,count:0,stamps:[]});
+    p.count++;p.stamps.push(r.date+'|'+String(r.addedAt||0).padStart(15,'0'));p.name=r.name||p.name;p.store=r.store||p.store;
+  }
+  const list=Object.values(by).map(p=>{p.stamps.sort();p.reached=p.stamps[p.stamps.length-1];return p;});
+  list.sort((a,b)=>b.count-a.count||a.reached.localeCompare(b.reached)||String(a.name).localeCompare(String(b.name)));
+  list.forEach((p,i)=>{p.rank=i+1;});
+  return list;
+}
+const rrLastRound=(c)=>{const h=(c&&c.history)||[];return h.length?h[h.length-1]:null;};
+const rrPrevTopKeys=(c)=>{const l=rrLastRound(c);return l?(l.top||[]).map(t=>t.key||t.empId):[];};
+// What the round pays out if it ended right now.
+function rrPayout(c,list){
+  const s=rrSettings(c);const prev=rrPrevTopKeys(c);
+  const top=(list||rrStandings(c)).slice(0,3).filter(p=>p.count>0).map((p,i)=>({key:p.key,empId:p.empId,name:p.name,store:p.store,count:p.count,place:i+1,
+    prize:s.prizes[i]||0,streak:prev.includes(p.key)?(Number(s.streakBonus)||0):0}));
+  const topKeys=top.map(t=>t.key);
+  const floor=(list||rrStandings(c)).filter(p=>p.count>=(Number(s.floorMin)||5)).map(p=>({key:p.key,empId:p.empId,name:p.name,count:p.count}));
+  const drawPool=floor.filter(p=>!topKeys.includes(p.key));
+  const cash=top.reduce((a,t)=>a+t.prize+t.streak,0)+(drawPool.length?(Number(s.drawAmt)||0):0);
+  return {top,floor,drawPool,cash};
+}
+// Reviews in the last 7 days (this round) — the weekly shout-out.
+function rrWeekMvp(c,today){
+  const t=today||rrToday();const from=rrAdd(t,-6);const by={};
+  for(const r of rrRoundReviews(c)){if(r.date<from||r.date>t)continue;const k=r.empId||('n:'+r.name);
+    const p=by[k]||(by[k]={key:k,name:r.name,count:0});p.count++;}
+  const l=Object.values(by).sort((a,b)=>b.count-a.count);
+  return l.length&&(l.length===1||l[0].count>l[1].count)?l[0]:null;
+}
+const rrNextMile=(n)=>RR_MILES.find(m=>m.n>n)||null;
+const rrMileFor=(n)=>[...RR_MILES].reverse().find(m=>m.n<=n)||null;
+
+// ===== Review Race — manager side: start rounds, add reviews each week, close rounds & pay out =====
+function ReviewRaceAdmin({rosters,viewOnly,flash,setErr}){
+  const [c,setC]=useState(null);          // doc data ({} when missing)
+  const [loadErr,setLoadErr]=useState('');
+  const [f,setF]=useState({who:'',platform:'google',date:rrToday(),note:''});
+  const [armed,setArmed]=useState('');
+  const [showAll,setShowAll]=useState(false);
+  const [setOpen,setSetOpen]=useState(false);
+  const [draft,setDraft]=useState(null);
+  const [drawWin,setDrawWin]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const armT=useRef(null);
+  useEffect(()=>{
+    const u=onSnapshot(D(RR_DOC),(s)=>{setLoadErr('');setC(s.exists()?s.data():{});},
+      (e)=>setLoadErr(String(e&&e.code||e&&e.message||e)));
+    return ()=>u();
+  },[]);
+  const arm=(k)=>{if(armed===k)return true;setArmed(k);clearTimeout(armT.current);armT.current=setTimeout(()=>setArmed(''),3000);return false;};
+  async function save(next,msg){
+    setBusy(true);
+    try{await setDoc(D(RR_DOC),next);setC(next);if(msg)flash(msg);setErr('');}
+    catch(e){setErr(e&&e.message==='view-only'?'You have view-only access — ask Alessandro to add reviews.':'Could not save the Review Race. ('+(e.message||e)+')');}
+    setBusy(false);
+  }
+
+  if(loadErr)return html`<div class="card"><b>Review Race can't load.</b><div class="muted mt8">The database said: ${loadErr}. If that says "permission-denied", the Firestore rules need to allow the <code>gyrocity/reviewcontest</code> document (read for signed-in staff, write for managers).</div></div>`;
+  if(c===null)return html`<div class="muted" style="text-align:center;padding:24px 0">Loading Review Race…</div>`;
+
+  const s=rrSettings(c);
+  const started=!!(c.settings&&c.settings.start);
+  const people=[];
+  for(const r of rosters){for(const e of (r.list||[])){if(e&&e.name&&!e.archived&&!e.inactive)people.push({key:r.store+'|'+e.id,id:e.id,name:e.name,store:r.store,role:e.role});}}
+  const storeLbl={astoria:'Astoria',macdougal:'MacDougal'};
+
+  // ---------- setup / settings form ----------
+  const d=draft||{days:s.days,start:s.start||rrToday(),p1:s.prizes[0],p2:s.prizes[1],p3:s.prizes[2],floorMin:s.floorMin,floorPerk:s.floorPerk,drawAmt:s.drawAmt,streakBonus:s.streakBonus};
+  const upd=(k,v)=>setDraft({...d,[k]:v});
+  const settingsFrom=(x)=>({days:Number(x.days)||15,start:x.start,prizes:[+x.p1||0,+x.p2||0,+x.p3||0],floorMin:Math.max(1,+x.floorMin||5),
+    floorPerk:String(x.floorPerk||'').trim()||'Free staff meal',drawAmt:+x.drawAmt||0,streakBonus:+x.streakBonus||0});
+  const settingsForm=(isNew)=>html`
+    <div class="lbl">Round length</div>
+    <div class="subtabs" style="margin-bottom:12px">${[15,30].map(n=>html`<button class=${Number(d.days)===n?'on':''} onClick=${()=>upd('days',n)}>${n} days</button>`)}</div>
+    <div class="lbl">${isNew?'Round 1 starts':'Current round started'}</div>
+    <input type="date" value=${d.start} onInput=${e=>upd('start',e.target.value)} />
+    <div class="muted" style="font-size:12.5px;margin-top:4px">Ends ${rrFmt(rrAdd(d.start||rrToday(),(Number(d.days)||15)-1))}. Reviews dated from the start day count.</div>
+    <div class="lbl mt12">Prizes — 1st / 2nd / 3rd ($)</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+      <input inputmode="numeric" value=${d.p1} onInput=${e=>upd('p1',e.target.value)} />
+      <input inputmode="numeric" value=${d.p2} onInput=${e=>upd('p2',e.target.value)} />
+      <input inputmode="numeric" value=${d.p3} onInput=${e=>upd('p3',e.target.value)} />
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px" class="mt12">
+      <div><div class="lbl">Everyone who hits</div><input inputmode="numeric" value=${d.floorMin} onInput=${e=>upd('floorMin',e.target.value)} /></div>
+      <div><div class="lbl">Gets</div><input value=${d.floorPerk} onInput=${e=>upd('floorPerk',e.target.value)} /></div>
+      <div><div class="lbl">Draw ($)</div><input inputmode="numeric" value=${d.drawAmt} onInput=${e=>upd('drawAmt',e.target.value)} /></div>
+      <div><div class="lbl">Streak bonus ($)</div><input inputmode="numeric" value=${d.streakBonus} onInput=${e=>upd('streakBonus',e.target.value)} /></div>
+    </div>
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Draw = one random winner among people who hit the minimum but missed the top 3. Streak = top 3 two rounds in a row.</div>`;
+
+  if(!started){
+    return html`
+      <div class="card">
+        <b style="font-size:17px">Start the Review Race</b>
+        <div class="muted mt8 mb12">Staff see a live leaderboard in the Staff Book. Each week you add the new guest reviews that name someone. Top 3 get paid at the end of every round.</div>
+        ${settingsForm(true)}
+        ${!viewOnly&&html`<button class="btn wide mt12" disabled=${busy||!d.start} onClick=${()=>save({settings:settingsFrom(d),round:1,reviews:[],history:[],createdAt:Date.now()},'Review Race is live ✓')}>Start round 1</button>`}
+      </div>`;
+  }
+
+  // ---------- running round ----------
+  const today=rrToday();
+  const {start,end,last}=rrWindow(c);
+  const left=rrDaysLeft(c,today);
+  const list=rrStandings(c);
+  const pay=rrPayout(c,list);
+  const roundRevs=rrRoundReviews(c).slice().sort((a,b)=>(b.addedAt||0)-(a.addedAt||0));
+  const shown=showAll?roundRevs:roundRevs.slice(0,12);
+  const pick=people.find(p=>p.key===f.who);
+
+  function addReview(){
+    if(!pick){setErr('Pick who the review mentions.');return;}
+    if(!f.date){setErr('Add the review date.');return;}
+    const note=f.note.trim().slice(0,220);
+    const dupe=(c.reviews||[]).some(r=>r.empId===pick.id&&r.date===f.date&&(r.note||'').toLowerCase()===note.toLowerCase());
+    if(dupe&&!arm('dupe'))return setErr(`${pick.name} already has a review on ${rrFmt(f.date)}${note?' with that same quote':''}. Tap Add again if it's a different review.`);
+    setArmed('');setErr('');
+    const rec={id:'v'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),empId:pick.id,name:pick.name,store:pick.store,
+      platform:f.platform,date:f.date,note,addedAt:Date.now()};
+    const next={...c,reviews:[...(c.reviews||[]),rec]};
+    const n=rrStandings(next).find(p=>p.empId===pick.id);
+    const outside=f.date<start||f.date>=end;
+    save(next,outside?`Added — but ${rrFmt(f.date)} is outside this round, so it won't count`:`Added — ${pick.name.split(' ')[0]} has ${n?n.count:1} this round`);
+    setF({...f,who:'',note:''});
+  }
+  function removeReview(id){
+    if(!arm('del:'+id))return;
+    setArmed('');
+    save({...c,reviews:(c.reviews||[]).filter(r=>r.id!==id)},'Review removed');
+  }
+  function pickDraw(){
+    if(!pay.drawPool.length)return;
+    const w=pay.drawPool[Math.floor(Math.random()*pay.drawPool.length)];
+    setDrawWin(w);
+  }
+  function closeRound(){
+    if(pay.drawPool.length&&!drawWin){setErr('Pick the draw winner first.');return;}
+    if(!arm('close'))return;
+    setArmed('');
+    const rec={round:c.round||1,start,end,closedAt:Date.now(),total:roundRevs.length,
+      top:pay.top,floor:pay.floor,draw:drawWin?{key:drawWin.key,empId:drawWin.empId,name:drawWin.name}:null,drawAmt:s.drawAmt,
+      perk:s.floorPerk,cash:pay.cash};
+    const keepFrom=start; // keep the round just closed for auditing; drop anything older
+    save({...c,round:(c.round||1)+1,settings:{...s,start:end},history:[...(c.history||[]),rec].slice(-40),
+      reviews:(c.reviews||[]).filter(r=>r.date>=keepFrom)},`Round ${rec.round} closed — round ${rec.round+1} is live`);
+    setDrawWin(null);
+  }
+  const summary=()=>{
+    const L=[`Review Race — Round ${c.round||1} (${rrFmt(start)}–${rrFmt(last)})`,''];
+    pay.top.forEach(t=>L.push(`${['1st','2nd','3rd'][t.place-1]}: ${t.name} — ${t.count} reviews — ${rrMoney(t.prize+t.streak)}${t.streak?` (incl. ${rrMoney(t.streak)} streak)`:''}`));
+    if(drawWin)L.push(`${rrMoney(s.drawAmt)} draw: ${drawWin.name}`);
+    if(pay.floor.length)L.push(`${s.floorPerk} (${s.floorMin}+): ${pay.floor.map(p=>p.name).join(', ')}`);
+    L.push('',`Total cash: ${rrMoney(pay.cash)}`);
+    return L.join('\n');
+  };
+  async function copySummary(){try{await navigator.clipboard.writeText(summary());flash('Copied ✓');}catch(e){setErr('Could not copy — select the text instead.');}}
+
+  return html`
+    <${Fragment}>
+      <div class="card" style="background:var(--hy-navy);color:#F4F7FB;border:none">
+        <div class="vrow"><b style="font-size:17px">Review Race · Round ${c.round||1}</b><span style="font-size:13px;opacity:.75">${rrFmt(start)} – ${rrFmt(last)}</span></div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;text-align:center">
+          <div><div style="font-size:26px;font-weight:700">${left>0?left:0}</div><div style="font-size:11.5px;opacity:.7">${left>0?'days left':'round over'}</div></div>
+          <div><div style="font-size:26px;font-weight:700">${roundRevs.length}</div><div style="font-size:11.5px;opacity:.7">reviews</div></div>
+          <div><div style="font-size:26px;font-weight:700">${rrMoney(pay.cash)}</div><div style="font-size:11.5px;opacity:.7">payout if it ended now</div></div>
+        </div>
+      </div>
+
+      ${viewOnly&&html`<div class="banner info">View only — Alessandro's login can add reviews and close rounds.</div>`}
+
+      ${!viewOnly&&html`
+        <div class="card">
+          <b style="font-size:16px">Add a review</b>
+          <div class="muted" style="margin:3px 0 12px">One entry per real guest review that names the person. Any star rating counts.</div>
+          <div class="lbl">Who does it mention?</div>
+          <select value=${f.who} onChange=${e=>setF({...f,who:e.target.value})} style="width:100%">
+            <option value="">Pick a name…</option>
+            ${rosters.map(r=>html`<optgroup label=${storeLbl[r.store]||r.store}>
+              ${people.filter(p=>p.store===r.store).sort((a,b)=>a.name.localeCompare(b.name)).map(p=>html`<option value=${p.key}>${p.name}</option>`)}
+            </optgroup>`)}
+          </select>
+          <div class="lbl mt12">Where</div>
+          <div class="subtabs" style="margin-bottom:0">${RR_PLATFORMS.map(p=>html`<button class=${f.platform===p.id?'on':''} onClick=${()=>setF({...f,platform:p.id})}>${p.label}</button>`)}</div>
+          <div class="lbl mt12">Review date</div>
+          <input type="date" value=${f.date} onInput=${e=>setF({...f,date:e.target.value})} />
+          <div class="lbl mt12">Quote (optional — shows as a shout-out)</div>
+          <input placeholder="“Kaiya was so friendly and fast!”" value=${f.note} onInput=${e=>setF({...f,note:e.target.value})} />
+          <button class="btn wide mt12" disabled=${busy} onClick=${addReview}>${armed==='dupe'?'Add anyway':'Add review'}</button>
+        </div>`}
+
+      <div class="card">
+        <div class="vrow"><b style="font-size:16px">Standings</b><span class="muted" style="font-size:12.5px">ties go to whoever got there first</span></div>
+        ${list.length?list.map(p=>html`
+          <div class="vrow" style="padding:8px 0;border-top:1px solid var(--line)" key=${p.key}>
+            <span>${p.rank}. ${p.name} <span class="muted" style="font-size:12px">${storeLbl[p.store]||''}</span></span>
+            <b>${p.count}${p.count>=s.floorMin?html` <span title="hit the minimum" style="color:var(--green)">✓</span>`:''}</b>
+          </div>`):html`<div class="muted mt8">No reviews in this round yet.</div>`}
+      </div>
+
+      <div class="card">
+        <b style="font-size:16px">Close round & pay out</b>
+        <div class="muted mt8">${left>0?`This round ends ${rrFmt(last)} (${left} day${left===1?'':'s'} left). Close it after that, once the last week's reviews are in.`:`The round ended ${rrFmt(last)}. Add any last reviews, then close it.`}</div>
+        ${pay.top.length?html`
+          <div class="mt12">
+            ${pay.top.map(t=>html`<div class="vrow" style="padding:6px 0" key=${t.key}><span>${['1st','2nd','3rd'][t.place-1]} · ${t.name} (${t.count})</span><b>${rrMoney(t.prize+t.streak)}${t.streak?html` <span class="muted" style="font-size:11.5px">incl. streak</span>`:''}</b></div>`)}
+            <div class="muted mt8" style="font-size:13px">${s.floorPerk} (${s.floorMin}+): ${pay.floor.length?pay.floor.map(p=>p.name).join(', '):'nobody yet'}</div>
+            ${pay.drawPool.length?html`
+              <div class="mt12">
+                ${drawWin?html`<div class="vrow"><span>${rrMoney(s.drawAmt)} draw winner: <b>${drawWin.name}</b></span><button class="ghost" onClick=${pickDraw}>Redraw</button></div>`
+                  :html`<button class="btn olive wide" onClick=${pickDraw}>Pick the ${rrMoney(s.drawAmt)} draw winner (${pay.drawPool.length} in the draw)</button>`}
+              </div>`:html`<div class="muted" style="font-size:13px;margin-top:4px">No draw this round — nobody outside the top 3 hit ${s.floorMin}.</div>`}
+          </div>
+          <pre style="white-space:pre-wrap;font-size:12.5px;background:rgba(14,26,43,.04);border-radius:12px;padding:10px;margin:12px 0 0">${summary()}</pre>
+          <div style="display:flex;gap:8px" class="mt12">
+            <button class="btn olive" style="flex:1" onClick=${copySummary}>Copy summary</button>
+            ${!viewOnly&&html`<button class=${'btn'+(armed==='close'?' tomato':'')} style="flex:1" disabled=${busy} onClick=${closeRound}>${armed==='close'?'Tap again to close':'Close round '+(c.round||1)}</button>`}
+          </div>`:html`<div class="muted mt8">Nobody on the board yet.</div>`}
+      </div>
+
+      ${roundRevs.length>0&&html`
+        <div class="lbl" style="margin:6px 2px 10px">This round's reviews (${roundRevs.length})</div>
+        ${shown.map(r=>html`
+          <div class="card" style="padding:11px 14px" key=${r.id}>
+            <div class="vrow"><b>${r.name}</b><span class="muted" style="font-size:12.5px">${rrPlat(r.platform)} · ${rrFmt(r.date)}</span></div>
+            ${r.note&&html`<div style="font-size:13.5px;font-style:italic;margin-top:4px">“${r.note}”</div>`}
+            ${!viewOnly&&html`<button class="ghost" style=${{marginTop:'6px',padding:0,color:armed==='del:'+r.id?'var(--tomato)':'var(--faint)',fontWeight:armed==='del:'+r.id?700:400}} onClick=${()=>removeReview(r.id)}>${armed==='del:'+r.id?'Tap again to remove':'Remove'}</button>`}
+          </div>`)}
+        ${roundRevs.length>12&&html`<button class="ghost" style="width:100%;padding:6px 0 14px" onClick=${()=>setShowAll(!showAll)}>${showAll?'Show less':'Show all '+roundRevs.length}</button>`}
+      `}
+
+      <div class="card">
+        <button class="ghost" style="width:100%;text-align:left;padding:0;color:var(--ink);font-weight:600;font-size:15px" onClick=${()=>{setSetOpen(!setOpen);setDraft(null);}}>Contest settings ${setOpen?'▴':'▾'}</button>
+        ${setOpen&&html`<div class="mt12">
+          ${settingsForm(false)}
+          ${!viewOnly&&html`<button class="btn wide mt12" disabled=${busy} onClick=${()=>{save({...c,settings:{...s,...settingsFrom(d)}},'Settings saved ✓');setSetOpen(false);setDraft(null);}}>Save settings</button>`}
+        </div>`}
+      </div>
+
+      ${(c.history||[]).length>0&&html`
+        <div class="lbl" style="margin:6px 2px 10px">Past rounds</div>
+        ${(c.history||[]).slice().reverse().map(h2=>html`
+          <div class="card" style="padding:11px 14px" key=${h2.round}>
+            <div class="vrow"><b>Round ${h2.round}</b><span class="muted" style="font-size:12.5px">${rrFmt(h2.start)} – ${rrFmt(rrAdd(h2.end,-1))} · ${h2.total||0} reviews · paid ${rrMoney(h2.cash)}</span></div>
+            <div style="font-size:13.5px;margin-top:4px">${(h2.top||[]).map(t=>`${t.place}. ${t.name} (${t.count})`).join('  ·  ')}${h2.draw?`  ·  draw: ${h2.draw.name}`:''}</div>
+          </div>`)}
+      `}
+    <//>`;
+}
+
 function App(){
   const [store,setStore]=useState(localStorage.getItem('gc-store')||'astoria');
   const [xfers,setXfers]=useState(null);
@@ -2712,7 +2986,7 @@ Prior write-ups on file at time of this notice: ${w.priorCount}`;
         ${STORES.map(s=>html`<button class=${store===s.id?'on':''} onClick=${()=>setStore(s.id)}>${s.label}</button>`)}
       </div>
       <div class="tabs">
-        ${[['log','Daily log'],['sched','Schedule'],['ord','Ordering'],['cat','Catering'],['by','Backyard'],['mi','Inventory'],['xfer','Transfers'],['cash','Cash'],['pay','Payroll'],['ref','Refunds'],['wu','Write-ups']].map(([id,label])=>html`
+        ${[['log','Daily log'],['sched','Schedule'],['rev','Reviews'],['ord','Ordering'],['cat','Catering'],['by','Backyard'],['mi','Inventory'],['xfer','Transfers'],['cash','Cash'],['pay','Payroll'],['ref','Refunds'],['wu','Write-ups']].map(([id,label])=>html`
           <button class=${tab===id?'on':''} key=${id} onClick=${()=>setTab(id)}>${label}</button>`)}
       </div>
     </div><div class="meander"></div></div>`;
@@ -5014,7 +5288,7 @@ Prior write-ups on file at time of this notice: ${w.priorCount}`;
         ${err&&html`<div class="banner err">${err}</div>`}
         ${nameCard}
         ${storeSignal}
-        ${tab==='log'?logTab:tab==='sched'?schedView:tab==='ord'?ordView:tab==='cat'?cateringView:tab==='by'?backyardView:tab==='mi'?masterInvView:tab==='xfer'?xferView:tab==='cash'?cashView:tab==='pay'?payView:tab==='ref'?refundsView:wuList}
+        ${tab==='log'?logTab:tab==='sched'?schedView:tab==='rev'?html`<${ReviewRaceAdmin} rosters=${[{store,list:emp||[]},{store:store==='astoria'?'macdougal':'astoria',list:oEmp||[]}].sort((a,b)=>a.store.localeCompare(b.store))} viewOnly=${viewOnly} flash=${flash} setErr=${setErr} />`:tab==='ord'?ordView:tab==='cat'?cateringView:tab==='by'?backyardView:tab==='mi'?masterInvView:tab==='xfer'?xferView:tab==='cash'?cashView:tab==='pay'?payView:tab==='ref'?refundsView:wuList}
       </div>
       ${shareBox&&html`
         <div class="modal" onClick=${e=>{if(e.target.classList.contains('modal'))setShareBox(null);}}>
